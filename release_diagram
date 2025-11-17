@@ -1,3 +1,4 @@
+```mermaid
 flowchart TD
     %% Preparación
     subgraph PREP["Fase de Preparación"]
@@ -129,3 +130,4 @@ flowchart TD
     class BUILD buildStyle
     class BATCH,QBUILD,QRELEASE batchStyle
     class VALID validStyle
+```
