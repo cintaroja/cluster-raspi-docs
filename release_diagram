@@ -1,0 +1,131 @@
+flowchart TD
+    %% Preparación
+    subgraph PREP["Fase de Preparación"]
+        direction TB
+        P1["1. Crear rama release/vX.Y.Z<br>desde develop"]
+        P2["2. Actualizar whitelist<br>scheduled_whiletist.json"]
+        P3["3. Borrar WS de<br>cuentas suspendidas"]
+        P4["4. Generar documentación<br>Marketplace"]
+        P5["5. Actualizar tfvars<br>por workspace"]
+        P1 --> P2 --> P3 --> P4 --> P5
+    end
+
+    %% Repositorios
+    subgraph REPOS["Repositorios Implicados"]
+        direction LR
+        subgraph AVM["terraform-stack-aws-avmv2"]
+            A1["Código IaC AVM<br>rama: release/vX.Y.Z"]
+            A2["Variables y módulos"]
+        end
+        
+        subgraph PLR["aws-planned-resources"]
+            B1["scheduled_whiletist.json<br>Recursos autorizados"]
+            B2["create/update/delete rules"]
+        end
+        
+        subgraph TFVARS["aws-tfvars"]
+            TV1["tfvars por workspace<br>/avmv2/*.tfvars.json"]
+            TV2["Configuración de<br>cada cuenta"]
+        end
+        
+        subgraph MIGRATION["terraform-stack-aws-migration"]
+            M1["Código IaC Migration<br>rama: release/vX.Y.Z"]
+        end
+    end
+
+    %% Stack Release
+    subgraph RELEASE["terraform-stack-aws-release"]
+        direction TB
+        
+        subgraph IAC["Parte IaC"]
+            C1["main.tf"]
+            C2["fargate_job_definition.tf"]
+            C3["build_image.tf"]
+            C4["Job Definitions para:<br>- avmv2<br>- migration<br>- tfvars"]
+            C1 --> C2 --> C3 --> C4
+        end
+        
+        subgraph UTILS["Scripts Automatización"]
+            U1["conf.yaml<br>- Configuración de cuentas<br>- Workspaces a actualizar<br>- Ignored resources/workspaces"]
+            U2["submit.py<br>Lanza jobs en Batch"]
+            U3["get_logs_failed_jobs.py<br>Recolección de logs de fallos"]
+            U1 --> U2
+            U2 -.->|"En caso de fallos"| U3
+        end
+        
+        subgraph TFVGEN["Generación TFVars"]
+            TF1["generate_tfvars.py<br>Script de generación"]
+            TF2["orchestrate_batch_tfvars.py<br>Orquestación de jobs"]
+            TF3["workspaces.yaml<br>Lista de workspaces"]
+        end
+    end
+
+    %% Build de Imagen
+    subgraph BUILD["Build de Imagen Release"]
+        direction TB
+        BI1["Playbook Ansible<br>build_release_image.yaml"]
+        BI2["Sincroniza repos con<br>rama release/vX.Y.Z"]
+        BI3["Crea imagen OCI<br>con Podman"]
+        BI4["Push a ECR<br>866595949027.dkr.ecr..."]
+        BI5["Tag: vXXXX"]
+        BI1 --> BI2 --> BI3 --> BI4 --> BI5
+    end
+
+    %% AWS Batch
+    subgraph BATCH["AWS Batch - Ejecución"]
+        direction TB
+        
+        subgraph QBUILD["Cola: build-stack-release-job-queue"]
+            JB1["Job: build-avmv2-stack-release"]
+            JB2["Job: build-migration-stack-release"]
+        end
+        
+        subgraph QRELEASE["Cola: release-job-queue"]
+            JR1["Job por workspace<br>Paralelización según max_vcpus"]
+            JR2["Ejecuta terraform plan"]
+            JR3["Valida contra whitelist"]
+            JR4["Ejecuta terraform apply<br>si cambios autorizados"]
+            JR1 --> JR2 --> JR3 --> JR4
+        end
+    end
+
+    %% Validación y Cierre
+    subgraph VALID["Validación y Cierre"]
+        direction TB
+        V1["Análisis de logs<br>Jobs fallidos"]
+        V2["Corrección de errores"]
+        V3["Relanzamiento si necesario"]
+        V4["Integración a ramas<br>develop/staging/main"]
+        V5["Creación de tags<br>deploy_vX.Y.Z_ENV"]
+        V1 --> V2 --> V3 --> V4 --> V5
+    end
+
+    %% Flujo principal
+    PREP ==> REPOS
+    REPOS ==> RELEASE
+    RELEASE ==> BUILD
+    BUILD ==> BATCH
+    BATCH ==> VALID
+    
+    %% Conexiones específicas
+    A1 -.->|"Apunta a rama"| C4
+    B1 -.->|"Valida cambios"| JR3
+    TV1 -.->|"Configuración"| JR1
+    M1 -.->|"Apunta a rama"| C4
+    U1 -.->|"Define workspaces"| JR1
+    BI5 -.->|"Imagen para jobs"| QRELEASE
+
+    %% Estilos
+    classDef prepStyle fill:#e1f5ff,stroke:#01579b,stroke-width:2px
+    classDef repoStyle fill:#fff3e0,stroke:#e65100,stroke-width:2px
+    classDef releaseStyle fill:#f3e5f5,stroke:#4a148c,stroke-width:2px
+    classDef buildStyle fill:#e8f5e9,stroke:#1b5e20,stroke-width:2px
+    classDef batchStyle fill:#fce4ec,stroke:#880e4f,stroke-width:2px
+    classDef validStyle fill:#e0f2f1,stroke:#004d40,stroke-width:2px
+
+    class PREP prepStyle
+    class REPOS,AVM,PLR,TFVARS,MIGRATION repoStyle
+    class RELEASE,IAC,UTILS,TFVGEN releaseStyle
+    class BUILD buildStyle
+    class BATCH,QBUILD,QRELEASE batchStyle
+    class VALID validStyle
